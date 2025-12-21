@@ -1,5 +1,7 @@
 using System;
+using System.Collections;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using StarterAssets;
 
 public class PlayerHealth : MonoBehaviour, IDamageable
@@ -10,6 +12,12 @@ public class PlayerHealth : MonoBehaviour, IDamageable
     [Header("Animation")]
     public Animator animator;
     public string aliveBoolParameter = "Alive";
+
+    [Header("Death Flow")]
+    [Tooltip("Nom de la scène à charger après la mort du joueur.")]
+    public string sceneAfterDeath;
+    [Tooltip("Délai en secondes avant le changement de scène après la mort.")]
+    public float sceneLoadDelay = 3f;
 
     public float CurrentHealth { get; private set; }
 
@@ -73,11 +81,37 @@ public class PlayerHealth : MonoBehaviour, IDamageable
         }
 
         OnDeath?.Invoke();
+
+        StartDeathSceneTransition();
     }
 
     public void OnDeathAnimationFinished()
     {
-        gameObject.SetActive(false);
+        // L'animation de mort est terminée. On laisse le GameObject actif
+        // pour permettre à la coroutine de changement de scène d'aller au bout.
+        // Si tu veux masquer le corps, tu peux désactiver ici le mesh renderer,
+        // le collider, etc., mais évite de faire gameObject.SetActive(false).
+    }
+
+    private void StartDeathSceneTransition()
+    {
+        if (string.IsNullOrEmpty(sceneAfterDeath))
+        {
+            return; // aucune scène configurée, on ne fait rien
+        }
+
+        // Lance la coroutine une seule fois
+        StartCoroutine(LoadSceneAfterDelay());
+    }
+
+    private IEnumerator LoadSceneAfterDelay()
+    {
+        if (sceneLoadDelay > 0f)
+        {
+            yield return new WaitForSeconds(sceneLoadDelay);
+        }
+
+        SceneManager.LoadScene(sceneAfterDeath);
     }
 
     private void RaiseHealthChanged()
