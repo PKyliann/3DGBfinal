@@ -1,4 +1,5 @@
 using UnityEngine;
+using Unity.Netcode;
 
 public class CollectibleOrb : MonoBehaviour
 {
@@ -18,6 +19,10 @@ public class CollectibleOrb : MonoBehaviour
     {
         if (_consumed)
             return;
+
+		var nm = NetworkManager.Singleton;
+		if (nm != null && nm.IsListening && !nm.IsServer)
+			return;
 
         if (!other.CompareTag("Player"))
             return;

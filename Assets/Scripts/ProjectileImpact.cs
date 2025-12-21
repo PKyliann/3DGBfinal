@@ -1,4 +1,5 @@
 using UnityEngine;
+using Unity.Netcode;
 
 [RequireComponent(typeof(Rigidbody))]
 [RequireComponent(typeof(Collider))]
@@ -20,6 +21,11 @@ public class ProjectileImpact : MonoBehaviour
         if (hasExploded) return;
         hasExploded = true;
 
+		// In multiplayer, only the server applies damage and despawns the projectile.
+		var nm = NetworkManager.Singleton;
+		var isNet = nm != null && nm.IsListening;
+		var isServer = nm != null && nm.IsServer;
+
         Vector3 hitPoint = transform.position;
         if (collision.contacts != null && collision.contacts.Length > 0)
         {
@@ -35,17 +41,29 @@ public class ProjectileImpact : MonoBehaviour
             }
         }
 
-        Collider[] hits = Physics.OverlapSphere(hitPoint, radius, damageLayers, QueryTriggerInteraction.Ignore);
-        for (int i = 0; i < hits.Length; i++)
+        if (!isNet || isServer)
         {
-            IDamageable damageable = hits[i].GetComponentInParent<IDamageable>();
-            if (damageable != null)
+            Collider[] hits = Physics.OverlapSphere(hitPoint, radius, damageLayers, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < hits.Length; i++)
             {
-                damageable.TakeDamage(damage);
+                IDamageable damageable = hits[i].GetComponentInParent<IDamageable>();
+                if (damageable != null)
+                {
+                    damageable.TakeDamage(damage);
+                }
             }
         }
 
-        Destroy(gameObject);
+        if (isNet)
+        {
+            var no = GetComponent<Unity.Netcode.NetworkObject>();
+            if (no != null && isServer)
+                no.Despawn(true);
+        }
+        else
+        {
+            Destroy(gameObject);
+        }
     }
 
     private void OnDrawGizmosSelected()

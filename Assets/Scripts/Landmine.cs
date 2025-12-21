@@ -1,4 +1,5 @@
 using UnityEngine;
+using Unity.Netcode;
 
 public class Landmine : MonoBehaviour
 {
@@ -17,6 +18,10 @@ public class Landmine : MonoBehaviour
     {
         if (hasExploded)
             return;
+
+		var nm = NetworkManager.Singleton;
+		if (nm != null && nm.IsListening && !nm.IsServer)
+			return;
 
         hasExploded = true;
 

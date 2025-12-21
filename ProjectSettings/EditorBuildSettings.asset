@@ -4,5 +4,14 @@
 EditorBuildSettings:
   m_ObjectHideFlags: 0
   serializedVersion: 2
-  m_Scenes: []
+  m_Scenes:
+  - enabled: 1
+    path: Assets/Scenes/MainMenu.unity
+    guid: 7725f36a5bcf243418b871c077476292
+  - enabled: 1
+    path: Assets/Scenes/3Dsurvival.unity
+    guid: fab70a138befeb946a96c2b36c4b8569
+  - enabled: 1
+    path: Assets/Scenes/OctogoneBattle.unity
+    guid: 9e0d106a773ffd448afe4c11c2a0542e
   m_configObjects: {}

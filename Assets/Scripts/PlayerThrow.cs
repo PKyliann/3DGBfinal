@@ -1,6 +1,7 @@
 using UnityEngine;
+using Unity.Netcode;
 
-public class PlayerThrow : MonoBehaviour
+public class PlayerThrow : NetworkBehaviour
 {
     [Header("References")]
     public PlayerHealth playerHealth;
@@ -89,6 +90,14 @@ public class PlayerThrow : MonoBehaviour
 
     private void Update()
     {
+        // In multiplayer, only the owning client should read input and request throws.
+        if (NetworkManager.Singleton != null && (!IsSpawned || !IsOwner))
+            return;
+
+        // Avoid processing input while this window isn't focused.
+        if (NetworkManager.Singleton != null && !Application.isFocused)
+            return;
+
         if (playerHealth != null && playerHealth.IsDead)
             return;
 
@@ -129,6 +138,13 @@ public class PlayerThrow : MonoBehaviour
         if (animator != null && _throwTriggerHash != 0)
         {
             animator.SetTrigger(_throwTriggerHash);
+
+            if (NetworkManager.Singleton != null && IsOwner)
+            {
+                var sync = GetComponent<CozyMenu.CozyNetAnimatorSync>();
+                if (sync == null) sync = GetComponentInChildren<CozyMenu.CozyNetAnimatorSync>(true);
+                if (sync != null) sync.NotifyThrowTriggered();
+            }
         }
 
         if (!useAnimationEventToThrow)
@@ -159,6 +175,13 @@ public class PlayerThrow : MonoBehaviour
             if (_throwTriggerHash != 0)
             {
                 animator.SetTrigger(_throwTriggerHash);
+
+                if (NetworkManager.Singleton != null && IsOwner)
+                {
+                    var sync = GetComponent<CozyMenu.CozyNetAnimatorSync>();
+                    if (sync == null) sync = GetComponentInChildren<CozyMenu.CozyNetAnimatorSync>(true);
+                    if (sync != null) sync.NotifyThrowTriggered();
+                }
             }
         }
     }
@@ -308,11 +331,19 @@ public class PlayerThrow : MonoBehaviour
         if (!useAnimationEventToThrow)
             return;
 
+        // In multiplayer the throw clip can play on non-owners too (remote animation).
+        // Only the owning client is allowed to request a projectile spawn.
+        if (NetworkManager.Singleton != null && !IsOwner)
+            return;
+
         PerformThrow();
     }
 
     public void PerformThrow()
     {
+        if (NetworkManager.Singleton != null && !IsOwner)
+            return;
+
         if (projectilePrefab == null || throwOrigin == null)
             return;
 
@@ -333,16 +364,14 @@ public class PlayerThrow : MonoBehaviour
             targetPoint = cam.transform.position + cam.transform.forward * maxThrowDistance;
         }
 
-        GameObject proj = Instantiate(projectilePrefab, origin, Quaternion.identity);
-
-        if (proj.TryGetComponent<Rigidbody>(out Rigidbody rb))
+        // Multiplayer: ask the server to spawn the projectile so everyone sees the same throw timing.
+        if (NetworkManager.Singleton != null)
         {
-            Vector3 toTarget = targetPoint - origin;
-            float t = Mathf.Max(0.01f, throwFlightTime);
-            Vector3 gravity = Physics.gravity;
-
-            Vector3 velocity = (toTarget - 0.5f * gravity * t * t) / t;
-            rb.velocity = velocity;
+            RequestThrowServerRpc(origin, targetPoint);
+        }
+        else
+        {
+            SpawnLocalProjectile(origin, targetPoint);
         }
 
         if (throwSound != null)
@@ -355,6 +384,62 @@ public class PlayerThrow : MonoBehaviour
             {
                 AudioSource.PlayClipAtPoint(throwSound, origin, throwVolume);
             }
+        }
+    }
+
+    [ServerRpc(RequireOwnership = false)]
+    private void RequestThrowServerRpc(Vector3 origin, Vector3 targetPoint, ServerRpcParams rpcParams = default)
+    {
+        // Validate sender is the owner (prevents other clients from spoofing throws).
+        if (rpcParams.Receive.SenderClientId != OwnerClientId)
+            return;
+
+        // Server spawns the projectile and applies initial velocity.
+        SpawnNetworkProjectile(origin, targetPoint);
+    }
+
+    private void SpawnNetworkProjectile(Vector3 origin, Vector3 targetPoint)
+    {
+        if (!IsServer)
+            return;
+
+        if (projectilePrefab == null)
+            return;
+
+        var prefabNo = projectilePrefab.GetComponent<NetworkObject>();
+        if (prefabNo == null)
+        {
+            Debug.LogWarning("[CozyNetcode] Projectile prefab is missing NetworkObject. Grenade will not be synchronized.");
+            // Fallback: host-only local spawn so at least host can play.
+            SpawnLocalProjectile(origin, targetPoint);
+            return;
+        }
+
+        var proj = Instantiate(projectilePrefab, origin, Quaternion.identity);
+        var no = proj.GetComponent<NetworkObject>();
+        if (no != null)
+            no.Spawn(true);
+
+        ApplyInitialVelocity(proj, origin, targetPoint);
+    }
+
+    private void SpawnLocalProjectile(Vector3 origin, Vector3 targetPoint)
+    {
+        GameObject proj = Instantiate(projectilePrefab, origin, Quaternion.identity);
+        ApplyInitialVelocity(proj, origin, targetPoint);
+    }
+
+    private void ApplyInitialVelocity(GameObject proj, Vector3 origin, Vector3 targetPoint)
+    {
+        if (proj == null) return;
+
+        if (proj.TryGetComponent<Rigidbody>(out Rigidbody rb))
+        {
+            Vector3 toTarget = targetPoint - origin;
+            float t = Mathf.Max(0.01f, throwFlightTime);
+            Vector3 gravity = Physics.gravity;
+            Vector3 velocity = (toTarget - 0.5f * gravity * t * t) / t;
+            rb.velocity = velocity;
         }
     }
 }

@@ -1,8 +1,9 @@
 using System;
 using UnityEngine;
 using StarterAssets;
+using Unity.Netcode;
 
-public class PlayerHealth : MonoBehaviour, IDamageable
+public class PlayerHealth : NetworkBehaviour, IDamageable
 {
     [Header("Health Settings")]
     public float maxHealth = 100f;
@@ -11,7 +12,13 @@ public class PlayerHealth : MonoBehaviour, IDamageable
     public Animator animator;
     public string aliveBoolParameter = "Alive";
 
-    public float CurrentHealth { get; private set; }
+    private readonly NetworkVariable<float> _currentHealth = new NetworkVariable<float>(0f,
+        NetworkVariableReadPermission.Everyone,
+        NetworkVariableWritePermission.Server);
+
+    public float CurrentHealth => NetworkManager.Singleton != null ? _currentHealth.Value : _localHealth;
+
+    private float _localHealth;
 
     public event Action<float, float> OnHealthChanged;
     public event Action OnDeath;
@@ -27,7 +34,28 @@ public class PlayerHealth : MonoBehaviour, IDamageable
             animator = GetComponentInChildren<Animator>();
         }
 
-        CurrentHealth = maxHealth;
+        // Local init for non-networked play.
+        _localHealth = maxHealth;
+        if (NetworkManager.Singleton == null)
+            RaiseHealthChanged();
+    }
+
+    public override void OnNetworkSpawn()
+    {
+        if (IsServer)
+            _currentHealth.Value = maxHealth;
+
+        _currentHealth.OnValueChanged += OnNetHealthChanged;
+        RaiseHealthChanged();
+    }
+
+    public override void OnNetworkDespawn()
+    {
+        _currentHealth.OnValueChanged -= OnNetHealthChanged;
+    }
+
+    private void OnNetHealthChanged(float prev, float cur)
+    {
         RaiseHealthChanged();
     }
 
@@ -35,7 +63,21 @@ public class PlayerHealth : MonoBehaviour, IDamageable
     {
         if (_isDead) return;
 
-        CurrentHealth = Mathf.Clamp(CurrentHealth - amount, 0f, maxHealth);
+        if (NetworkManager.Singleton != null)
+        {
+            if (IsServer)
+            {
+                _currentHealth.Value = Mathf.Clamp(_currentHealth.Value - amount, 0f, maxHealth);
+                RaiseHealthChanged();
+            }
+            else
+            {
+                RequestDamageServerRpc(amount);
+            }
+            return;
+        }
+
+        _localHealth = Mathf.Clamp(_localHealth - amount, 0f, maxHealth);
         RaiseHealthChanged();
     }
 
@@ -43,7 +85,37 @@ public class PlayerHealth : MonoBehaviour, IDamageable
     {
         if (_isDead) return;
 
-        CurrentHealth = Mathf.Clamp(CurrentHealth + amount, 0f, maxHealth);
+        if (NetworkManager.Singleton != null)
+        {
+            if (IsServer)
+            {
+                _currentHealth.Value = Mathf.Clamp(_currentHealth.Value + amount, 0f, maxHealth);
+                RaiseHealthChanged();
+            }
+            else
+            {
+                RequestHealServerRpc(amount);
+            }
+            return;
+        }
+
+        _localHealth = Mathf.Clamp(_localHealth + amount, 0f, maxHealth);
+        RaiseHealthChanged();
+    }
+
+    [ServerRpc(RequireOwnership = false)]
+    private void RequestDamageServerRpc(float amount)
+    {
+        if (_isDead) return;
+        _currentHealth.Value = Mathf.Clamp(_currentHealth.Value - amount, 0f, maxHealth);
+        RaiseHealthChanged();
+    }
+
+    [ServerRpc(RequireOwnership = false)]
+    private void RequestHealServerRpc(float amount)
+    {
+        if (_isDead) return;
+        _currentHealth.Value = Mathf.Clamp(_currentHealth.Value + amount, 0f, maxHealth);
         RaiseHealthChanged();
     }
 
@@ -82,9 +154,10 @@ public class PlayerHealth : MonoBehaviour, IDamageable
 
     private void RaiseHealthChanged()
     {
-        OnHealthChanged?.Invoke(CurrentHealth, maxHealth);
+        var cur = CurrentHealth;
+        OnHealthChanged?.Invoke(cur, maxHealth);
 
-        if (!_isDead && CurrentHealth <= 0f)
+        if (!_isDead && cur <= 0f)
         {
             Die();
         }
